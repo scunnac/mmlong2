@@ -388,10 +388,24 @@ rule Binning_checkm2:
                 rsync {params.dir}/*.fa {loc}/{sample}/tmp/binning/round_{params.round}/bins_innit/.
                 for bin in {loc}/{sample}/tmp/binning/round_{params.round}/bins_innit/*.fa; do mv "$bin" "$(dirname "$bin")/{sample}.bin.{params.round}.$(basename "$bin" | sed 's/^binette_bin//')"; done; fi
             cut -f1,5,6,8,11 {input} | sed 's/^binette_bin/{sample}.bin.{params.round}./' > {output};
-        else
+        elif ls {params.dir}/*.fa > /dev/null 2>&1;
+        then
             n=1 && for i in {params.dir}/*.fa; do rsync $i {loc}/{sample}/tmp/binning/round_{params.round}/bins_innit/{sample}.bin.{params.round}.${{n}}.fa && n=$(($n+1)); done
-            checkm2 predict -x .fa -i {loc}/{sample}/tmp/binning/round_{params.round}/bins_innit -o {loc}/{sample}/tmp/binning/round_{params.round}/checkm2 -t {threads}
-            awk -F'\t' 'NR==1 || $9 >= {params.mag_len}' {loc}/{sample}/tmp/binning/round_{params.round}/checkm2/quality_report.tsv | cut -f1,2,3,4,6 > {output}
+            if checkm2 predict -x .fa -i {loc}/{sample}/tmp/binning/round_{params.round}/bins_innit -o {loc}/{sample}/tmp/binning/round_{params.round}/checkm2 -t {threads} 2> {loc}/{sample}/tmp/binning/round_{params.round}/checkm2.err; then
+                cat {loc}/{sample}/tmp/binning/round_{params.round}/checkm2.err >&2
+                awk -F'\t' 'NR==1 || $9 >= {params.mag_len}' {loc}/{sample}/tmp/binning/round_{params.round}/checkm2/quality_report.tsv | cut -f1,2,3,4,6 > {output}
+            elif grep -q "No DIAMOND annotation was generated" {loc}/{sample}/tmp/binning/round_{params.round}/checkm2.err; then
+                # CheckM2 cannot assess bins none of whose proteins DIAMOND aligns: the round keeps no bins
+                cat {loc}/{sample}/tmp/binning/round_{params.round}/checkm2.err >&2
+                echo "CheckM2: DIAMOND aligned none of the proteins of round {params.round}'s bins, the round keeps no bins"
+                printf "Name\\tCompleteness\\tContamination\\tCompleteness_Model_Used\\tCoding_Density\\n" > {output}
+            else
+                cat {loc}/{sample}/tmp/binning/round_{params.round}/checkm2.err >&2
+                exit 1
+            fi
+        else
+            # a round without bins (see Binning_comebin) gets an empty quality table
+            printf "Name\\tCompleteness\\tContamination\\tCompleteness_Model_Used\\tCoding_Density\\n" > {output}
         fi
         
         awk -F "\t" '{{ if (($2 >= {params.compl}) && ($3 <= {params.cont})) {{print $1}} }}' {output} > {loc}/{sample}/tmp/binning/round_{params.round}/bins_keep.txt
