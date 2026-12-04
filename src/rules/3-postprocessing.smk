@@ -306,7 +306,8 @@ rule Finalise_prok:
         abund=os.path.join(loc, sample, "tmp/binning/bin_abund.tsv"),
         cov=os.path.join(loc, sample, "tmp/binning/bin_cov.tsv"),
         checkm1=os.path.join(loc, sample, "tmp/binning/checkm1.tsv"),
-        checkm2=os.path.join(loc, sample, "tmp/binning/checkm2.tsv"),
+        checkm2=os.path.join(loc, sample, "tmp/binning/checkm2_final.tsv"),
+        checkm2_round=os.path.join(loc, sample, "tmp/binning/checkm2.tsv"),
         usage=os.path.join(loc, sample, "tmp/logs/summary_mmlong2-lite.tsv"),
         euks=os.path.join(loc, sample, "tmp/binning/bins_euk_mmlong2-lite.tsv") if "TRUE" in config["euk_status"] else [],
     output:
@@ -334,6 +335,11 @@ rule Finalise_prok:
         colnames(checkm1) <- c("bin","completeness_checkm1","contamination_checkm1","strain_heterogeneity_checkm1")
         checkm2 <- read.delim("{input.checkm2}", sep="\t", header=T)
         colnames(checkm2) <- c("bin","completeness_checkm2","contamination_checkm2","model_checkm2","coding_density_checkm2")
+        # the figures each binning round selected its bins on: Binette's own for Binette's rounds
+        checkm2_round <- read.delim("{input.checkm2_round}", sep="\t", header=T)
+        checkm2_round <- checkm2_round[, 1:3]
+        colnames(checkm2_round) <- c("bin","completeness_round","contamination_round")
+        checkm2 <- merge(checkm2,checkm2_round,by="bin")
         bins <- merge(checkm1,merge(checkm2,merge(quast,merge(cov,abund,by="bin"),by="bin"), by="bin"),by="bin")
         bins$wf_name <- "{sample}"
         bins$wf_read_mode <- "{mode}"

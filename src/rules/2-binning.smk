@@ -482,6 +482,30 @@ rule Binning_checkm1:
         rsync -r {loc}/{sample}/tmp/binning/bins_prok {loc}/{sample}/results/.
         """
 
+rule Binning_checkm2_final:
+    conda: config["env_8"]
+    input:
+        os.path.join(loc, sample, "tmp/binning/bins_keep_prok.txt"),
+    output:
+        os.path.join(loc, sample, "tmp/binning/checkm2_final.tsv"),
+    params:
+        db=config["db_checkm2"],
+    benchmark:
+        os.path.join(loc, sample, "tmp/logs/usage_binning_checkm2-final.tsv")
+    threads: proc
+    shell:
+        """
+        # CheckM2 on the final bins: for Binette's rounds, Binning_checkm2 keeps Binette's own estimates
+        if [ -d "{loc}/{sample}/tmp/binning/checkm2_final" ]; then rm -r {loc}/{sample}/tmp/binning/checkm2_final; fi
+        export CHECKM2DB="{params.db}"
+        if ls {loc}/{sample}/results/bins_prok/*.fa > /dev/null 2>&1; then
+            checkm2 predict -x .fa -i {loc}/{sample}/results/bins_prok -o {loc}/{sample}/tmp/binning/checkm2_final -t {threads}
+            cut -f1,2,3,4,6 {loc}/{sample}/tmp/binning/checkm2_final/quality_report.tsv > {output}
+        else
+            printf "Name\\tCompleteness\\tContamination\\tCompleteness_Model_Used\\tCoding_Density\\n" > {output}
+        fi
+        """
+
 rule Binning_eukcc_prep:
     conda: config["env_3"]
     input:
