@@ -77,6 +77,8 @@ rule ExtraQC_variants_call:
     threads: proc_sub
     shell:
         """
+        # a chunk with no contig (fewer binned contigs than chunks) has no variants; samtools view with no region would copy the whole BAM
+        if [ ! -s {input} ]; then echo "Longshot: no contig in chunk {wildcards.split}, no variants"; touch {output.map} {output.var}; exit 0; fi
         samtools view --threads $(({threads} / 2)) -bh {loc}/{sample}/tmp/binning/mapping/1-{params.map}.bam $(cat {input}) | samtools sort --threads $(({threads} / 2)) --write-index -o {output.map}##idx##{output.map}.bai
         longshot --bam {output.map} --ref {loc}/{sample}/tmp/extra_qc/variants/contigs.fasta --out {output.var} -n --min_cov {params.min_cov} --min_mapq {params.min_mapq} --min_alt_frac {params.min_frac} --min_alt_count {params.min_count}
         """
