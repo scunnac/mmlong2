@@ -171,8 +171,31 @@ rule Binning_comebin:
         if [ $n_contigs -lt 1024 ]; then batch_size=$n_contigs; else batch_size=1024;fi
         python() {{ [[ "$*" == *train* ]] && set -- "$@" --epochs {params.epochs}; command python "$@"; }}
         export -f python
-        run_comebin.sh -a {input.contigs} -o {loc}/{sample}/tmp/binning/round_{params.round}/comebin -t {threads} -p {loc}/{sample}/tmp/binning/round_{params.round}/mapping -b $batch_size -d cpu -s {params.seed}
+        comebin={loc}/{sample}/tmp/binning/round_{params.round}/comebin
+        seed={input.contigs}.bacar_marker.2quarter_lencutoff_1001.seed
+        hmmout={input.contigs}.bacar_marker.hmmout
+        run_comebin.sh -a {input.contigs} -o $comebin -t {threads} -p {loc}/{sample}/tmp/binning/round_{params.round}/mapping -b $batch_size -d cpu -s {params.seed} || [ ! -s $seed ]
+        # When the contigs carry too few marker genes, COMEbin's test_getmarker_2quarter.pl
+        # writes no seed set and COMEbin stops. Retry with the seeds of the script's own
+        # "max effort" mode (which COMEbin never uses; COMEbin reuses an existing seed file);
+        # with still no seeds, or when COMEbin fails again on those few seeds, the round has no bins.
+        if [ ! -s $comebin/comebin_res/comebin_res.tsv ] && [ ! -s $seed ] && [ -s $hmmout ]; then
+            comebin_dir=$(dirname $(realpath $(command -v run_comebin.sh)))
+            marker=$comebin_dir/../auxiliary/test_getmarker_2quarter.pl
+            if [ ! -f $marker ]; then marker=$comebin_dir/auxiliary/test_getmarker_2quarter.pl; fi
+            # load the script's subroutines without its top-level run (which exits), then call gethmmmarker in max-effort mode
+            perl -e 'my ($h, $f, $l, $o, $s) = @ARGV; open(my $fh, "<", $s) or die "$s: $!\\n"; my $src = do {{ local $/; <$fh> }}; $src =~ s/^if \\(scalar\\(\\@ARGV\\) < 4\\).*?^exit 0;$//ms or die "$s: unexpected layout\\n"; @ARGV = (); eval $src; die $@ if $@; gethmmmarker($h, $f, $l, $o, 1)' $hmmout {input.contigs} 1001 $seed $marker || true
+            if [ -s $seed ]; then
+                echo "COMEbin: too few marker genes for its seeds, retrying with $(wc -l < $seed) seed contigs"
+                rm -rf $comebin/comebin_res
+                run_comebin.sh -a {input.contigs} -o $comebin -t {threads} -p {loc}/{sample}/tmp/binning/round_{params.round}/mapping -b $batch_size -d cpu -s {params.seed} || echo "COMEbin: failed again with those seeds"
+            fi
+        fi
         unset -f python
+        if [ ! -s $comebin/comebin_res/comebin_res.tsv ] && [ -s $hmmout ]; then
+            echo "COMEbin: too few marker genes for its seeds, round {params.round} has no bins"
+            mkdir -p $comebin/comebin_res/comebin_res_bins && touch $comebin/comebin_res/comebin_res.tsv
+        fi
         if ! grep -q "comebin" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "comebin " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi
         """
 
