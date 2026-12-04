@@ -30,7 +30,7 @@ rule Binning_prep_innit:
         sed 1d {loc}/{sample}/tmp/binning/mapping/cov_all_sub.tsv | awk '$2 >= {params.cov}' | cut -f1 | sort > {output.id1}
         comm -23 <(sort {output.id1}) <(sort {loc}/{sample}/tmp/binning/singl/binned.txt) > {output.id2}
         seqkit grep -f {output.id2} {loc}/{sample}/tmp/filtering/asm_filt_prok.fasta | seqkit sort --by-name - > {output.contigs}
-        grep ">" {output.contigs} | cut -c2- > {output.id3}
+        {{ grep ">" {output.contigs} || true; }} | cut -c2- > {output.id3}
         
         head -n1 {input.cov1} > {output.cov1}
         awk 'BEGIN{{FS=OFS="\t"}} NR==FNR{{list[$1]; next}} $1 in list' {output.id3} {input.cov1} | sort >> {output.cov1}
@@ -165,6 +165,8 @@ rule Binning_comebin:
     shell:
         """
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/comebin" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/comebin; fi
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input.contigs} || true) -lt 2 ]; then echo "COMEbin: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/comebin/comebin_res/comebin_res_bins && touch {output}; exit 0; fi
         n_contigs=$(grep ">" {input.contigs} | wc -l)
         if [ $n_contigs -lt 1024 ]; then batch_size=$n_contigs; else batch_size=1024;fi
         python() {{ [[ "$*" == *train* ]] && set -- "$@" --epochs {params.epochs}; command python "$@"; }}
@@ -194,6 +196,8 @@ rule Binning_metabat2:
         """
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/metabat2" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/metabat2; fi
         mkdir {loc}/{sample}/tmp/binning/round_{params.round}/metabat2
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input} || true) -lt 2 ]; then echo "MetaBAT2: fewer than 2 contigs, round {params.round} has no bins"; touch {output}; exit 0; fi
         if [ "{params.round}" == "euk" ]; then mag_len={params.euk_len}; else mag_len={params.prok_len}; fi
         metabat2 -i {input} -a {loc}/{sample}/tmp/binning/round_{params.round}/cov.tsv -o {loc}/{sample}/tmp/binning/round_{params.round}/metabat2/bins_metabat2 -t {threads} -m {params.len} -s $mag_len --saveCls --seed {params.seed}
         if ls {loc}/{sample}/tmp/binning/round_{params.round}/metabat2/*.fa >/dev/null 2>&1; then sed -i '/^>/ s/[[:space:]].*$//' {loc}/{sample}/tmp/binning/round_{params.round}/metabat2/*.fa; fi
@@ -219,6 +223,8 @@ rule Binning_vamb:
     shell:
         """
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/vamb" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/vamb; fi
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input} || true) -lt 2 ]; then echo "Vamb: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/vamb/bins && touch {output}; exit 0; fi
         if [ "{params.round}" == "euk" ]; then mag_len={params.euk_len}; else mag_len={params.prok_len}; fi
         vamb bin default --fasta {input} --outdir {loc}/{sample}/tmp/binning/round_{params.round}/vamb -m {params.len} --minfasta $mag_len -p {threads} --abundance_tsv {loc}/{sample}/tmp/binning/round_{params.round}/cov_sub.tsv -o "" --seed {params.seed}
         if ! grep -q "vamb" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "vamb " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi	
@@ -246,6 +252,8 @@ rule Binning_semibin2:
     shell:
         """
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/semibin" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/semibin; fi
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input} || true) -lt 2 ]; then echo "SemiBin2: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/semibin/output_bins && touch {output}; exit 0; fi
         if [ "{params.round}" == "euk" ]; then type="{params.type_euk} --no-recluster"; else type="{params.type_prok}"; fi
         if [ "{params.round}" == "euk" ]; then mag_len={params.euk_len}; else mag_len={params.prok_len}; fi
         SemiBin2 single_easy_bin -i {input} -b {params.cov} -o {loc}/{sample}/tmp/binning/round_{params.round}/semibin -p {threads} -m {params.len} --minfasta-kbs $((${{mag_len}}/1000)) --self-supervised --sequencing-type $type --engine cpu --orf-finder {semibin_prot} --compression none --random-seed {params.seed}
@@ -276,6 +284,8 @@ rule Binning_quickbin:
     shell:
         """
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/quickbin" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/quickbin; fi
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input} || true) -lt 2 ]; then echo "QuickBin: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/quickbin && touch {output}; exit 0; fi
         if [ "{params.round}" == "euk" ]; then mag_len={params.euk_len}; else mag_len={params.prok_len}; fi
         quickbin.sh -da in={input} mincontig={params.len} mincluster=$mag_len minseed={params.minseed} minpentamersize={params.minpentamersize} gcwidth={params.gcwidth} depthwidth={params.depthwidth} out={loc}/{sample}/tmp/binning/round_{params.round}/quickbin/QuickBin_%.fa {loc}/{sample}/tmp/binning/mapping/*.bam
         if [ ! -d "{loc}/{sample}/tmp/binning/round_{params.round}/quickbin" ]; then mkdir {loc}/{sample}/tmp/binning/round_{params.round}/quickbin; fi
@@ -300,6 +310,8 @@ rule Binning_lorbin:
     shell:
         """
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/lorbin" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/lorbin; fi
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input.contigs} || true) -lt 2 ]; then echo "LorBin: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/lorbin/output_bins && touch {output}; exit 0; fi
         LorBin bin --fa {input.contigs} -b {loc}/{sample}/tmp/binning/mapping/*.bam -o {loc}/{sample}/tmp/binning/round_{params.round}/lorbin --num_process {threads}
         if ! grep -q "lorbin" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "lorbin " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi  
         """
@@ -352,6 +364,8 @@ rule Binning_binette:
         if [ -d "{loc}/{sample}/tmp/binning/round_{params.round}/binette" ]; then rm -r {loc}/{sample}/tmp/binning/round_{params.round}/binette; fi
         export PYTHONHASHSEED={params.seed}
         dir={loc}/{sample}/tmp/binning/round_{params.round}
+        # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
+        if [ $(grep -c ">" {input.asm} || true) -lt 2 ]; then echo "Binette: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p $dir/binette/final_bins && printf "name\\torigin\\tis_original\\toriginal_name\\tcompleteness\\tcontamination\\tscore\\tcheckm2_model\\tsize\\tN50\\tcoding_density\\tcontig_count\\n" > {output}; exit 0; fi
         binette -d $dir/vamb/bins $dir/metabat2 $dir/semibin/output_bins -c {input.asm} -o $dir/binette -t {threads} -w {params.weight} --min_completeness {params.compl} --max_contamination {params.cont} --min_length {params.min_mag_len} --max_length {params.max_mag_len} --checkm2_db {params.db}
         if ! grep -q "binette" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "binette " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi  
         """
