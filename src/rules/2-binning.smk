@@ -463,8 +463,13 @@ rule Binning_aggregate_prok:
         """
         if [ -d "{loc}/{sample}/tmp/binning/prok_innit" ]; then rm -r {loc}/{sample}/tmp/binning/prok_innit; fi
         mkdir {loc}/{sample}/tmp/binning/prok_innit
-        rsync {loc}/{sample}/tmp/binning/*/bins/*.fa {loc}/{sample}/tmp/binning/prok_innit/.
-        sed -i '/^>/ s/[[:space:]].*$//' {loc}/{sample}/tmp/binning/prok_innit/*.fa
+        # no stage may have kept a bin: prok_innit then stays empty
+        if ls {loc}/{sample}/tmp/binning/*/bins/*.fa > /dev/null 2>&1; then
+            rsync {loc}/{sample}/tmp/binning/*/bins/*.fa {loc}/{sample}/tmp/binning/prok_innit/.
+            sed -i '/^>/ s/[[:space:]].*$//' {loc}/{sample}/tmp/binning/prok_innit/*.fa
+        else
+            echo "Binning: no stage kept a bin"
+        fi
         
         head -n1 {loc}/{sample}/tmp/binning/singl/checkm2.tsv > {output}
         for stage in "singl" "round_1" "round_2" "round_3" "round_4" 
