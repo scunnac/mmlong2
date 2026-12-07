@@ -491,13 +491,30 @@ rule Singletons_checkm2:
         export CHECKM2DB="{params.db}"
         
         if [ -d "{loc}/{sample}/tmp/binning/singl/checkm2" ]; then rm -r {loc}/{sample}/tmp/binning/singl/checkm2; fi
-        checkm2 predict -x .fa -i {loc}/{sample}/tmp/binning/singl/innit -o {loc}/{sample}/tmp/binning/singl/checkm2 -t {threads}
-        cut -f1,2,3,4,6 {loc}/{sample}/tmp/binning/singl/checkm2/quality_report.tsv > {output}
+        if ls {loc}/{sample}/tmp/binning/singl/innit/*.fa > /dev/null 2>&1; then
+            if checkm2 predict -x .fa -i {loc}/{sample}/tmp/binning/singl/innit -o {loc}/{sample}/tmp/binning/singl/checkm2 -t {threads} 2> {loc}/{sample}/tmp/binning/singl/checkm2.err; then
+                cat {loc}/{sample}/tmp/binning/singl/checkm2.err >&2
+                cut -f1,2,3,4,6 {loc}/{sample}/tmp/binning/singl/checkm2/quality_report.tsv > {output}
+            elif grep -q "No DIAMOND annotation was generated" {loc}/{sample}/tmp/binning/singl/checkm2.err; then
+                # CheckM2 cannot assess candidates none of whose proteins DIAMOND aligns: no singleton bins
+                cat {loc}/{sample}/tmp/binning/singl/checkm2.err >&2
+                echo "CheckM2: DIAMOND aligned none of the proteins of the singleton candidates, no singleton bins"
+                printf "Name\\tCompleteness\\tContamination\\tCompleteness_Model_Used\\tCoding_Density\\n" > {output}
+            else
+                cat {loc}/{sample}/tmp/binning/singl/checkm2.err >&2
+                exit 1
+            fi
+        else
+            # no singleton candidate (none long enough): an empty quality table
+            printf "Name\\tCompleteness\\tContamination\\tCompleteness_Model_Used\\tCoding_Density\\n" > {output}
+        fi
         if ! grep -q "checkm2" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then echo "checkm2,$(checkm2 --version)" >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi 
         
         awk -F "\t" '{{ if ((($1 ~ /bin.c/) && ($2 >= {params.compl_c}) && ($3 <= {params.cont})) || (($1 ~ /bin.s/) && ($2 >= {params.compl_l}) && ($3 <= {params.cont}))) {{print $1}} }}' {output} > {loc}/{sample}/tmp/binning/singl/bins_keep.txt
         if [ -d "{loc}/{sample}/tmp/binning/singl/bins" ]; then rm -r {loc}/{sample}/tmp/binning/singl/bins; fi
         mkdir {loc}/{sample}/tmp/binning/singl/bins
+        # empty when no singleton is kept (read by Binning_prep_innit)
+        : > {loc}/{sample}/tmp/binning/singl/binned.txt
 		
         if [ $(cat {loc}/{sample}/tmp/binning/singl/bins_keep.txt | wc -l) -ge 1 ]; then
         cat {loc}/{sample}/tmp/binning/singl/bins_keep.txt | xargs -i --max-procs=1 bash -c 'rsync {loc}/{sample}/tmp/binning/singl/innit/{{}}.fa {loc}/{sample}/tmp/binning/singl/bins/.'
