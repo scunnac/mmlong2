@@ -6,8 +6,8 @@ rule Annotation_bins_prok:
     conda: config["env_13"]
     input:
         bin="{loc}/{sample}/results/bins_prok/{bin}.fa",
-        barrnap_prok=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_prok.csv") if config["mags_type"] != "euk" else [],
-        barrnap_euk=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_euk.csv") if config["mags_type"] != "prok" else [],
+        barrnap_prok=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_prok.csv") if config["mags_type"] in ("prok", "both") else [],
+        barrnap_euk=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_euk.csv") if config["mags_type"] in ("euk", "both") else [],
     output:
         "{loc}/{sample}/tmp/annotation/bins/{bin}/{bin}.tsv"
     params:
@@ -66,8 +66,8 @@ rule Annotation_trna:
     conda: config["env_13"]
     input:
         bin="{loc}/{sample}/results/bins_{mode}/{bin}.fa",
-        barrnap_prok=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_prok.csv") if config["mags_type"] != "euk" else [],
-        barrnap_euk=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_euk.csv") if config["mags_type"] != "prok" else [],
+        barrnap_prok=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_prok.csv") if config["mags_type"] in ("prok", "both") else [],
+        barrnap_euk=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_euk.csv") if config["mags_type"] in ("euk", "both") else [],
     output:
         "{loc}/{sample}/tmp/annotation/trna/trna_{mode}_{bin}.txt"
     params:
@@ -151,11 +151,11 @@ rule Annotation_rrna:
 rule Annotation_aggregate:
     conda: config["env_11"]
     input:
-        bakta=os.path.join(loc, sample, "tmp/annotation/bakta_stats.csv") if config["mags_type"] != "euk" else [],
-        barrnap_prok=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_prok.csv") if config["mags_type"] != "euk" else [],
-        trnascan_prok=os.path.join(loc, sample, "tmp/annotation/trna_stats_prok.csv") if config["mags_type"] != "euk" else [],
-        barrnap_euk=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_euk.csv") if config["mags_type"] != "prok" else [],
-        trnascan_euk=os.path.join(loc, sample, "tmp/annotation/trna_stats_euk.csv") if config["mags_type"] != "prok" else [],
+        bakta=os.path.join(loc, sample, "tmp/annotation/bakta_stats.csv") if config["mags_type"] in ("prok", "both") else [],
+        barrnap_prok=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_prok.csv") if config["mags_type"] in ("prok", "both") else [],
+        trnascan_prok=os.path.join(loc, sample, "tmp/annotation/trna_stats_prok.csv") if config["mags_type"] in ("prok", "both") else [],
+        barrnap_euk=os.path.join(loc, sample, "tmp/annotation/barrnap_stats_euk.csv") if config["mags_type"] in ("euk", "both") else [],
+        trnascan_euk=os.path.join(loc, sample, "tmp/annotation/trna_stats_euk.csv") if config["mags_type"] in ("euk", "both") else [],
     output:
         touch(os.path.join(loc, sample, "tmp/annotation/annotation.done"))
     params:
@@ -164,11 +164,11 @@ rule Annotation_aggregate:
         os.path.join(loc, sample, "tmp/logs/usage_annotation_aggregate.tsv")
     shell:
         """
-        R --no-echo --silent --args << 'df' > /dev/null 2>&1
+        R --no-echo --silent --args << 'df' > {loc}/{sample}/tmp/logs/R_annotation_aggregate.log 2>&1 || {{ cat {loc}/{sample}/tmp/logs/R_annotation_aggregate.log >&2; exit 1; }}
         options(scipen=999)
         type <- "{params.type}"
 
-        if (type != "euk") {{
+        if (type %in% c("prok", "both")) {{
             bakta=read.delim("{input.bakta}", sep=",", header=T)
             barrnap_prok=read.delim("{input.barrnap_prok}", sep=",", header=T)
             trnascan_prok=read.delim("{input.trnascan_prok}", sep=",", header=T)
@@ -176,7 +176,7 @@ rule Annotation_aggregate:
             write.table(annot_prok,"{loc}/{sample}/tmp/annotation/bins_prok_annotation.tsv", quote=F,row.names=FALSE, col.names=TRUE, sep = "\t")
         }}
 
-        if (type != "prok") {{
+        if (type %in% c("euk", "both")) {{
             barrnap_euk=read.delim("{input.barrnap_euk}", sep=",", header=T)
             trnascan_euk=read.delim("{input.trnascan_euk}", sep=",", header=T)
             annot_euk=merge(barrnap_euk,trnascan_euk,by="bin") 

@@ -18,6 +18,8 @@ rule Summary_coverage:
     threads: proc
     shell:
         """
+        # no bin at all: header-only tables
+        if ! ls {loc}/{sample}/tmp/binning/bins_*/*.fa > /dev/null 2>&1; then printf "Genome\\tcov\\n" > {output.cov}; printf "Genome\\tr_abund\\n" > {output.abund}; exit 0; fi
         coverm genome -t {threads} -b {loc}/{sample}/tmp/binning/mapping/1-*.bam -f {loc}/{sample}/tmp/binning/bins_*/*.fa -o {output.cov} -m {params.cov_method} --min-read-percent-identity {params.ident}
         coverm genome -t {threads} -b {loc}/{sample}/tmp/binning/mapping/1-*.bam -f {loc}/{sample}/tmp/binning/bins_*/*.fa -o {output.abund} -m relative_abundance --min-read-percent-identity {params.ident}
         if ! grep -q "coverm" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "coverm " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi  
@@ -36,6 +38,8 @@ rule Summary_stats:
         """
         if [ -d "{loc}/{sample}/tmp/binning/quast" ]; then rm -r {loc}/{sample}/tmp/binning/quast; fi
         cat {loc}/{sample}/tmp/binning/contig_bin_*.tsv > {loc}/{sample}/tmp/binning/contig_bin.tsv
+        # no bin at all: a header-only table
+        if ! ls {loc}/{sample}/tmp/binning/bins_*/*.fa > /dev/null 2>&1; then printf "Assembly\\tcontigs\\tlongest_contig\\tgenome_size\\tgc\\tcontig_n50\\tcontig_n90\\taun\\tn_per_100kb\\n" > {output}; exit 0; fi
         quast.py {loc}/{sample}/tmp/binning/bins_*/*.fa -o {loc}/{sample}/tmp/binning/quast -t {threads} --no-plots --no-html --no-icarus
         cut -f1,14,15,16,17,18,19,20,23 {loc}/{sample}/tmp/binning/quast/transposed_report.tsv > {output}
         if ! grep -q "quast" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "quast " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi  
@@ -341,15 +345,18 @@ rule Finalise_prok:
         colnames(checkm2_round) <- c("bin","completeness_round","contamination_round")
         checkm2 <- merge(checkm2,checkm2_round,by="bin")
         bins <- merge(checkm1,merge(checkm2,merge(quast,merge(cov,abund,by="bin"),by="bin"), by="bin"),by="bin")
-        bins$wf_name <- "{sample}"
-        bins$wf_read_mode <- "{mode}"
-        bins$wf_bin_mode <- "{binmode}"
-        bins$wf_v <- "{wf_v}"
-        bins$wf_date <- Sys.Date()
+        # rep(): a run without bins gives a table without rows
+        bins$wf_name <- rep("{sample}", nrow(bins))
+        bins$wf_read_mode <- rep("{mode}", nrow(bins))
+        bins$wf_bin_mode <- rep("{binmode}", nrow(bins))
+        bins$wf_v <- rep("{wf_v}", nrow(bins))
+        bins$wf_date <- rep(Sys.Date(), nrow(bins))
 
         pat <- c("bin.c", "bin.s", "bin.1", "bin.2", "bin.3", "bin.4")
+        if (nrow(bins) > 0) {{
         bins <- bins %>% mutate(id=as.numeric(str_extract(bin, "[^.]+$"))) %>% arrange(id) %>% select(-id)
         bins <- bins %>% arrange(sapply(bin, \(x) which(sapply(pat, grepl, x=x, fixed=TRUE))))
+        }}
 
         write.table(bins, "{output.df1}", quote=F,row.names=FALSE, col.names=TRUE, sep="\t")
         write.table(bins, "{output.df2}", quote=F,row.names=FALSE, col.names=TRUE, sep="\t")

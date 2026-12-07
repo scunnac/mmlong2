@@ -40,7 +40,8 @@ def get_bins_euk():
 
 def get_splits(split_max):
     contigs = len(open(os.path.join(loc, sample, "tmp/binning/contig_bin.tsv")).readlines())
-    return min(contigs, split_max)
+    # at least one chunk: a run without bins has no binned contig
+    return max(1, min(contigs, split_max))
 
 def get_mapping(mode):
     if mode == "PacBio-HiFi": return "PB"

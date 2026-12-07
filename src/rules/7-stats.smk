@@ -55,7 +55,7 @@ rule Stats_aggregate:
         os.path.join(loc, sample, "tmp/logs/usage_stats_aggregate.tsv")
     shell:
         """
-        R --no-echo --silent --args << 'df' > /dev/null 2>&1
+        R --no-echo --silent --args << 'df' > {loc}/{sample}/tmp/logs/R_stats_aggregate.log 2>&1 || {{ cat {loc}/{sample}/tmp/logs/R_stats_aggregate.log >&2; exit 1; }}
         options(scipen=999)
 
         # Sample-level stats
@@ -198,7 +198,7 @@ rule Finalise:
         tail -n+2 {loc}/{sample}/tmp/dep_mmlong2-proc.csv >> {output.dep}
         cat {loc}/{sample}/tmp/db_mmlong2-proc.csv > {output.db}
 
-        R --no-echo --silent --args << 'df' > /dev/null 2>&1
+        R --no-echo --silent --args << 'df' > {loc}/{sample}/tmp/logs/R_finalise.log 2>&1 || {{ cat {loc}/{sample}/tmp/logs/R_finalise.log >&2; exit 1; }}
         library(dplyr)
         options(scipen=999)
         type <- "{params.type}"
@@ -248,14 +248,14 @@ rule Finalise:
         contigs_qc <- read.delim("{input.contigs_extraqc}", sep="\t", header=T)
         contigs_stats <- read.delim("{input.contigs_stats}", sep="\t", header=T)
 
-        if (type != "euk") {{
+        if (type %in% c("prok", "both")) {{
             bins_prok <- read.delim("{loc}/{sample}/tmp/binning/bins_mmlong2-lite.tsv", sep="\t", header=T)
             bins_prok_tax <- read.delim("{loc}/{sample}/tmp/taxa/bins_prok_taxonomy.tsv", sep="\t", header=T)
             bins_prok_annot <- read.delim("{loc}/{sample}/tmp/annotation/bins_prok_annotation.tsv", sep="\t", header=T)
             bins_prok_qc <- read.delim("{loc}/{sample}/tmp/extra_qc/bins_prok_extraqc.tsv", sep="\t", header=T)
         }}
 
-        if (type != "prok") {{
+        if (type %in% c("euk", "both")) {{
             bins_euk <- read.delim("{loc}/{sample}/tmp/binning/bins_euk_mmlong2-lite.tsv", sep="\t", header=T)
             bins_euk_tax <- read.delim("{loc}/{sample}/tmp/taxa/bins_euk_taxonomy.tsv", sep="\t", header=T)
             bins_euk_annot <- read.delim("{loc}/{sample}/tmp/annotation/bins_euk_annotation.tsv", sep="\t", header=T)
@@ -271,7 +271,7 @@ rule Finalise:
         write.table(contigs, "{output.contigs}", quote=F, row.names=FALSE, col.names=TRUE, sep="\t")
 
         # Combine eukaryote bin data
-        if (type != "prok") {{
+        if (type %in% c("euk", "both")) {{
             bins_euk <- cov_inspect(contigs, bins_euk)
             bins_euk <- merge(bins_euk, bins_euk_qc, by="bin")
             bins_euk$var_perc <- round((as.numeric(bins_euk$var_n)/as.numeric(bins_euk$genome_size))*100,3)
@@ -287,7 +287,7 @@ rule Finalise:
         }}
 
         # Combine prokaryote bin data
-        if (type != "euk") {{
+        if (type %in% c("prok", "both")) {{
             bins_prok <- cov_inspect(contigs, bins_prok)
             bins_prok <- merge(bins_prok, bins_prok_annot, by="bin")
             bins_prok$bakta_cds_dens <- round(bins_prok$bakta_cds_dens/100,3)
@@ -311,7 +311,7 @@ rule Finalise:
         # Make general dataframe
         gen$contigs_circ <- nrow(contigs[(contigs$status_circular == "Y"), ])
 
-        if (type != "euk") {{
+        if (type %in% c("prok", "both")) {{
             gen$bins_prok_all <- nrow(bins_prok)
             gen$bins_prok_circ <- nrow(bins_prok[(bins_prok$cbin_status == "Y"), ])
             gen$bins_prok_hq <- nrow(bins_prok[(bins_prok$bin_status == "HQ"), ])
@@ -324,7 +324,7 @@ rule Finalise:
 
         }}
 
-        if (type != "prok") {{
+        if (type %in% c("euk", "both")) {{
             gen$bins_euk_all <- nrow(bins_euk)
             gen$bins_euk_hq <- nrow(bins_euk[(bins_euk$bin_status == "HQ"), ])
             gen$bins_euk_mq <- nrow(bins_euk[(bins_euk$bin_status == "MQ"), ])

@@ -144,7 +144,7 @@ rule Taxonomy_rrna_aggregate:
         "{loc}/{sample}/tmp/logs/usage_taxonomy_aggregate-rrna.tsv"
     shell:
         """
-        R --no-echo --silent --args << 'aggregate' > {loc}/{sample}/tmp/taxa/rrna/aggregate.log 2>&1
+        R --no-echo --silent --args << 'aggregate' > {loc}/{sample}/tmp/taxa/rrna/aggregate.log 2>&1 || {{ cat {loc}/{sample}/tmp/taxa/rrna/aggregate.log >&2; exit 1; }}
         options(scipen=999)
         library(dplyr)
         library(stringi)
@@ -152,6 +152,11 @@ rule Taxonomy_rrna_aggregate:
 
         # Functions
         load_rrna <- function(df,name_tax,name_tophit,name_alnlen) {{
+            # no SSU rRNA hit: an empty table
+            if (file.info(df)$size == 0) {{
+                df <- data.frame(character(), character(), numeric(), numeric())
+                colnames(df) <- c("contig",name_tax,name_tophit,name_alnlen)
+                return (df) }}
             df <- read.delim(df, sep="\t", header=F)
             df <- cbind(df, data.frame(do.call('rbind', strsplit(as.character(df$V1),':',fixed=TRUE))))
             df <- df[c("X3","V2","V3","V4")]
@@ -197,7 +202,10 @@ rule Taxonomy_rrna_aggregate:
         assembly_info <- assembly_info[,c(1,4)]
         colnames(assembly_info) <- c("contig","status_circular")
         
-        links <- read.delim("{loc}/{sample}/tmp/binning/contig_bin.tsv", sep="\t", header=F)
+        # no bin: no binned contig
+        links <- if (file.info("{loc}/{sample}/tmp/binning/contig_bin.tsv")$size > 0) {{
+            read.delim("{loc}/{sample}/tmp/binning/contig_bin.tsv", sep="\t", header=F)
+        }} else {{ data.frame(V1 = character(), V2 = character()) }}
         colnames(links) <- c("contig","bin")
         contigs <- merge(assembly_info,links,by="contig",all=T)
         
@@ -233,7 +241,7 @@ rule Taxonomy_aggregate:
         rrna_contigs=os.path.join(loc, sample, "tmp/taxa/rrna/rrna_contigs.tsv"),
         rrna_bins=os.path.join(loc, sample, "tmp/taxa/rrna/rrna_bins.tsv"),
         metabuli=os.path.join(loc, sample, "tmp/taxa/metabuli/metabuli_c.tsv"),
-        gtdb_prok=os.path.join(loc, sample, "tmp/taxa/gtdb/gtdb.tsv") if config["mags_type"] != "euk" else [],
+        gtdb_prok=os.path.join(loc, sample, "tmp/taxa/gtdb/gtdb.tsv") if config["mags_type"] in ("prok", "both") else [],
     output:
         contigs=os.path.join(loc, sample, "tmp/taxa/contigs_taxonomy.tsv"),
     params:
@@ -242,7 +250,7 @@ rule Taxonomy_aggregate:
         os.path.join(loc, sample, "tmp/logs/usage_taxonomy_aggregate.tsv")
     shell:
         """
-        R --no-echo --silent --args << 'aggregate' > {loc}/{sample}/tmp/taxa/aggregate.log 2>&1
+        R --no-echo --silent --args << 'aggregate' > {loc}/{sample}/tmp/taxa/aggregate.log 2>&1 || {{ cat {loc}/{sample}/tmp/taxa/aggregate.log >&2; exit 1; }}
         options(scipen=999)
         type <- "{params.type}"
         library(dplyr)
@@ -263,7 +271,7 @@ rule Taxonomy_aggregate:
         # Agregate bins dataframes
         rrna_bins <- read.delim("{input.rrna_bins}", sep="\t", header=T)  
 
-        if (type != "euk") {{
+        if (type %in% c("prok", "both")) {{
             gtdb <- read.delim("{input.gtdb_prok}", sep="\t", header=T)
             gtdb <- gtdb[,c(1,2,3,6,7,17,19,20)]
             colnames(gtdb) <- c("bin","gtdb_tax","gtdb_ref","gtdb_ani","gtdb_af","gtdb_msa","gtdb_red","gtdb_warning") 
@@ -274,7 +282,7 @@ rule Taxonomy_aggregate:
             write.table(bins_prok,"{loc}/{sample}/tmp/taxa/bins_prok_taxonomy.tsv", quote=F,row.names=FALSE, col.names=TRUE, sep = "\t")
         }}
 
-        if (type != "prok") {{
+        if (type %in% c("euk", "both")) {{
             bins_euk <- rrna_bins[grepl("bin.e", rrna_bins$bin, fixed=TRUE),]
             bins_euk <- bins_euk[,c(1,6:9)]
             write.table(bins_euk,"{loc}/{sample}/tmp/taxa/bins_euk_taxonomy.tsv", quote=F,row.names=FALSE, col.names=TRUE, sep = "\t")

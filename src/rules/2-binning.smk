@@ -174,7 +174,9 @@ rule Binning_comebin:
         comebin={loc}/{sample}/tmp/binning/round_{params.round}/comebin
         seed={input.contigs}.bacar_marker.2quarter_lencutoff_1001.seed
         hmmout={input.contigs}.bacar_marker.hmmout
-        run_comebin.sh -a {input.contigs} -o $comebin -t {threads} -p {loc}/{sample}/tmp/binning/round_{params.round}/mapping -b $batch_size -d cpu -s {params.seed} || [ ! -s $seed ]
+        # stderr kept to tell a round without bacterial marker genes from other failures
+        run_comebin.sh -a {input.contigs} -o $comebin -t {threads} -p {loc}/{sample}/tmp/binning/round_{params.round}/mapping -b $batch_size -d cpu -s {params.seed} 2> $comebin.err || [ ! -s $seed ]
+        cat $comebin.err >&2
         # When the contigs carry too few marker genes, COMEbin's test_getmarker_2quarter.pl
         # writes no seed set and COMEbin stops. Retry with the seeds of the script's own
         # "max effort" mode (which COMEbin never uses; COMEbin reuses an existing seed file);
@@ -192,7 +194,8 @@ rule Binning_comebin:
             fi
         fi
         unset -f python
-        if [ ! -s $comebin/comebin_res/comebin_res.tsv ] && [ -s $hmmout ]; then
+        # no seed contigs (too few marker genes), or HMMsearch found no marker gene at all
+        if [ ! -s $comebin/comebin_res/comebin_res.tsv ] && {{ [ -s $hmmout ] || grep -q "found zero marker hits" $comebin.err; }}; then
             echo "COMEbin: too few marker genes for its seeds, round {params.round} has no bins"
             mkdir -p $comebin/comebin_res/comebin_res_bins && touch $comebin/comebin_res/comebin_res.tsv
         fi
@@ -279,7 +282,19 @@ rule Binning_semibin2:
         if [ $(grep -c ">" {input} || true) -lt 2 ]; then echo "SemiBin2: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/semibin/output_bins && touch {output}; exit 0; fi
         if [ "{params.round}" == "euk" ]; then type="{params.type_euk} --no-recluster"; else type="{params.type_prok}"; fi
         if [ "{params.round}" == "euk" ]; then mag_len={params.euk_len}; else mag_len={params.prok_len}; fi
-        SemiBin2 single_easy_bin -i {input} -b {params.cov} -o {loc}/{sample}/tmp/binning/round_{params.round}/semibin -p {threads} -m {params.len} --minfasta-kbs $((${{mag_len}}/1000)) --self-supervised --sequencing-type $type --engine cpu --orf-finder {semibin_prot} --compression none --random-seed {params.seed}
+        semibin_err={loc}/{sample}/tmp/binning/round_{params.round}/semibin.err
+        if SemiBin2 single_easy_bin -i {input} -b {params.cov} -o {loc}/{sample}/tmp/binning/round_{params.round}/semibin -p {threads} -m {params.len} --minfasta-kbs $((${{mag_len}}/1000)) --self-supervised --sequencing-type $type --engine cpu --orf-finder {semibin_prot} --compression none --random-seed {params.seed} 2> $semibin_err; then
+            cat $semibin_err >&2
+        elif grep -qF "contig_to_marker[contig]" $semibin_err; then
+            # SemiBin2's long-read clustering fails when no contig of the round carries a marker gene
+            # (contig_to_marker is then an empty list): the round has no SemiBin2 bins
+            cat $semibin_err >&2
+            echo "SemiBin2: no marker gene in round {params.round}, no bins"
+            mkdir -p {loc}/{sample}/tmp/binning/round_{params.round}/semibin/output_bins && touch {output}
+        else
+            cat $semibin_err >&2
+            exit 1
+        fi
         if [ "{params.round}" == "euk" ]; then touch {output}; fi
         if ! grep -q "semibin" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "semibin " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi  
         """
@@ -389,6 +404,9 @@ rule Binning_binette:
         dir={loc}/{sample}/tmp/binning/round_{params.round}
         # a round given fewer than 2 contigs (e.g. all binned as singletons) has no bins
         if [ $(grep -c ">" {input.asm} || true) -lt 2 ]; then echo "Binette: fewer than 2 contigs, round {params.round} has no bins"; mkdir -p $dir/binette/final_bins && printf "name\\torigin\\tis_original\\toriginal_name\\tcompleteness\\tcontamination\\tscore\\tcheckm2_model\\tsize\\tN50\\tcoding_density\\tcontig_count\\n" > {output}; exit 0; fi
+        # no binner made a bin: Binette would run DIAMOND on an empty protein file and fail
+        n_bins=$(find $dir/vamb/bins $dir/metabat2 $dir/semibin/output_bins -maxdepth 1 -type f \\( -name "*.fa" -o -name "*.fna" -o -name "*.fasta" \\) 2> /dev/null | wc -l)
+        if [ "$n_bins" -eq 0 ]; then echo "Binette: no binner made a bin, round {params.round} has no bins"; mkdir -p $dir/binette/final_bins && printf "name\\torigin\\tis_original\\toriginal_name\\tcompleteness\\tcontamination\\tscore\\tcheckm2_model\\tsize\\tN50\\tcoding_density\\tcontig_count\\n" > {output}; exit 0; fi
         binette -d $dir/vamb/bins $dir/metabat2 $dir/semibin/output_bins -c {input.asm} -o $dir/binette -t {threads} -w {params.weight} --min_completeness {params.compl} --max_contamination {params.cont} --min_length {params.min_mag_len} --max_length {params.max_mag_len} --checkm2_db {params.db}
         if ! grep -q "binette" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "binette " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi  
         """
@@ -494,6 +512,17 @@ rule Binning_checkm1:
     shell:
         """
         if [ -d "{loc}/{sample}/tmp/binning/checkm1" ]; then rm -r {loc}/{sample}/tmp/binning/checkm1; fi
+        # no stage kept a bin: empty tables, an empty bins_prok folder
+        if ! ls {loc}/{sample}/tmp/binning/prok_innit/*.fa > /dev/null 2>&1; then
+            echo "CheckM: no prokaryotic bin"
+            printf "Bin Id\\tMarker lineage\\t# genomes\\t# markers\\t# marker sets\\t0\\t1\\t2\\t3\\t4\\t5+\\tCompleteness\\tContamination\\tStrain heterogeneity\\n" > {output.checkm1}
+            : > {output.bins}; : > {output.links}
+            if [ -d "{loc}/{sample}/tmp/binning/bins_prok" ]; then rm -r {loc}/{sample}/tmp/binning/bins_prok; fi
+            mkdir {loc}/{sample}/tmp/binning/bins_prok
+            if [ -d "{loc}/{sample}/results/bins_prok" ]; then rm -r {loc}/{sample}/results/bins_prok; fi
+            mkdir -p {loc}/{sample}/results/bins_prok
+            exit 0
+        fi
         checkm lineage_wf -x fa -t {threads} -f {output.checkm1} --pplacer_threads $(({threads} / 2)) --reduced_tree --tab_table {loc}/{sample}/tmp/binning/prok_innit {loc}/{sample}/tmp/binning/checkm1
         if ! grep -q "checkm-" {loc}/{sample}/tmp/dep_mmlong2-lite.csv; then conda list | grep -w "checkm-genome " | tr -s ' ' | awk '{{print $1","$2}}' >> {loc}/{sample}/tmp/dep_mmlong2-lite.csv; fi
         

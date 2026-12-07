@@ -34,8 +34,8 @@ rule ExtraQC_gunc:
 rule ExtraQC_variants_prep:
     conda: config["env_15"]
     input:
-        expand("{loc}/{sample}/results/bins_euk/{bin}.fa",sample=sample,loc=loc,bin=get_bins_euk()) if config["mags_type"] != "prok" else [],
-        expand("{loc}/{sample}/results/bins_prok/{bin}.fa",sample=sample,loc=loc,bin=get_bins_prok()) if config["mags_type"] != "euk" else [],
+        expand("{loc}/{sample}/results/bins_euk/{bin}.fa",sample=sample,loc=loc,bin=get_bins_euk()) if config["mags_type"] in ("euk", "both") else [],
+        expand("{loc}/{sample}/results/bins_prok/{bin}.fa",sample=sample,loc=loc,bin=get_bins_prok()) if config["mags_type"] in ("prok", "both") else [],
     output:
         contigs=os.path.join(loc, sample, "tmp/extra_qc/variants/contigs.fasta"),
         list=os.path.join(loc, sample, "tmp/extra_qc/variants/contigs.txt"),
@@ -54,8 +54,11 @@ rule ExtraQC_variants_prep:
         cut -f1 {loc}/{sample}/tmp/binning/contig_bin.tsv > {output.list}
         split -n l/{params.splits} --numeric-suffixes=1 --additional-suffix=.txt -d {output.list} {loc}/{sample}/tmp/extra_qc/variants/contigs_
         
-        cat {loc}/{sample}/results/bins_*/*.fa > {output.contigs}
-        samtools faidx {output.contigs}
+        # no bin: no contig to call variants on
+        if ls {loc}/{sample}/results/bins_*/*.fa > /dev/null 2>&1; then
+            cat {loc}/{sample}/results/bins_*/*.fa > {output.contigs}
+            samtools faidx {output.contigs}
+        else : > {output.contigs}; fi
         """
 
 rule ExtraQC_variants_call:
@@ -148,8 +151,8 @@ rule ExtraQC_aggregate:
     input:
         variants=os.path.join(loc, sample, "tmp/extra_qc/variants/variants.tsv"),
         links=os.path.join(loc, sample, "tmp/binning/contig_bin.tsv"),
-        gunc=os.path.join(loc, sample, "tmp/extra_qc/gunc.tsv") if config["mags_type"] != "euk" else [],
-        busco=os.path.join(loc, sample, "tmp/extra_qc/busco_stats.csv") if config["mags_type"] != "prok" else [],
+        gunc=os.path.join(loc, sample, "tmp/extra_qc/gunc.tsv") if config["mags_type"] in ("prok", "both") else [],
+        busco=os.path.join(loc, sample, "tmp/extra_qc/busco_stats.csv") if config["mags_type"] in ("euk", "both") else [],
     output:
         contigs=os.path.join(loc, sample, "tmp/extra_qc/contigs_extraqc.tsv"),
     params:
@@ -158,7 +161,7 @@ rule ExtraQC_aggregate:
         os.path.join(loc, sample, "tmp/logs/usage_extraqc_aggregate.tsv")
     shell:
         """
-        R --no-echo --silent --args << 'df' > /dev/null 2>&1
+        R --no-echo --silent --args << 'df' > {loc}/{sample}/tmp/logs/R_extraqc_aggregate.log 2>&1 || {{ cat {loc}/{sample}/tmp/logs/R_extraqc_aggregate.log >&2; exit 1; }}
         options(scipen=999)
         type <- "{params.type}"
         
@@ -170,16 +173,19 @@ rule ExtraQC_aggregate:
         write.table(variants,"{output.contigs}", quote=F,row.names=FALSE, col.names=TRUE, sep = "\t")
         
         # Bin-level stats
-        links <- read.delim("{input.links}", sep="\t", header=F)
+        # no bin: no binned contig
+        links <- if (file.info("{input.links}")$size > 0) {{ read.delim("{input.links}", sep="\t", header=F)
+        }} else {{ data.frame(V1 = character(), V2 = character()) }}
         colnames(links) <- c("contig","bin")
 
         variants <- merge(variants,links,by="contig",all=TRUE)
         variants$var_n[is.na(variants$var_n)] <- 0
 
-        bins <- aggregate(variants$var_n, by=list(variants$bin), FUN=sum)
+        bins <- if (sum(!is.na(variants$bin)) > 0) {{ aggregate(variants$var_n, by=list(variants$bin), FUN=sum)
+        }} else {{ data.frame(bin = character(), var_n = numeric()) }}
         colnames(bins) <- c("bin", "var_n")
         
-        if (type != "euk") {{
+        if (type %in% c("prok", "both")) {{
             gunc <- read.delim("{input.gunc}", sep="\t", header=T)
             colnames(gunc) <- c("bin", "gunc_css", "gunc_rrs", "gunc_pass")
         
@@ -187,7 +193,7 @@ rule ExtraQC_aggregate:
             write.table(bins_prok,"{loc}/{sample}/tmp/extra_qc/bins_prok_extraqc.tsv", quote=F,row.names=FALSE, col.names=TRUE, sep="\t")
         }}
 
-        if (type != "prok") {{
+        if (type %in% c("euk", "both")) {{
             busco <- read.delim("{input.busco}", sep=",", header=T)        
             bins_euk <- merge(busco,bins,by="bin")
             write.table(bins_euk,"{loc}/{sample}/tmp/extra_qc/bins_euk_extraqc.tsv", quote=F,row.names=FALSE, col.names=TRUE, sep="\t")

@@ -292,10 +292,11 @@ mags_type="FALSE"
 if ls "$loc/$sample/results/bins_prok/"*.fa >/dev/null 2>&1 && ls "$loc/$sample/results/bins_euk/"*.fa >/dev/null 2>&1; then mags_type="both";
 elif ls "$loc/$sample/results/bins_euk/"*.fa >/dev/null 2>&1; then mags_type="euk";
 elif ls "$loc/$sample/results/bins_prok/"*.fa >/dev/null 2>&1; then mags_type="prok";
-else mags_type="FALSE"; fi
+else mags_type="none"; fi
 
 # Run snakemake workflow for MAG analysis
-if [ ! $rule2 == "OFF" ] && [ ! $mags_type == "FALSE" ]; then
+# without any bin (mags_type "none"), the contig-level analysis still runs
+if [ ! $rule2 == "OFF" ]; then
 echo "Starting Snakemake workflow (MAG analysis) for $sample with $mode reads and $proc multi-threading instances..."
 singularity_binds="-B $(pwd) -B $TMPDIR -B $(dirname $fastq) -B $loc -B $(dirname $db_rrna_prok) -B $(dirname $db_rrna_euk) -B $(dirname $db_gunc) -B $db_bakta -B $db_busco -B $db_gtdb -B $db_metabuli"
 if [ ! "$sing_bind" == "none" ]; then singularity_binds=$(echo "$singularity_binds -B $sing_bind"); fi
