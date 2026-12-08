@@ -134,7 +134,7 @@ rule Annotation_rrna:
         FILE=$1
         FILE_NAME=${{FILE##*/}}
         FILE_NAME=${{FILE_NAME%%.*}}
-        BIN=$(basename $FILE | sed "s/.fa//")
+        BIN=$(basename "$FILE" .fa)
         S=`barrnap --threads {threads} --kingdom {params.db} --quiet $FILE |\
         awk -F "=" -v bin=$BIN '
         NR == FNR {{a[$1]=0; next}}
